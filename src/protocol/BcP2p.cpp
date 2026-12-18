@@ -513,7 +513,11 @@ private:
             for (quint32 i = m_want; i <= last; ++i)
                 map.append(char(m_received.count(i) ? 1 : 0));
         }
-        return encodeAck(m_did, 0, m_want - 1, m_latency, map);
+        // The field neolink calls latency, and fills with the mean gap between
+        // the device's acks, throttles the device: on an NVR through the relay
+        // ~20 ms there held HD to ~40 KB/s, 0 lets it send ~150 KB/s. The
+        // official client starts with 0, too.
+        return encodeAck(m_did, 0, m_want - 1, 0, map);
     }
 
     void handleAck(const Packet &ack)
@@ -523,20 +527,6 @@ private:
             for (int i = 0; i < ack.payload.size(); ++i)
                 if (ack.payload.at(i))
                     m_sent.erase(ack.packetId + 1 + quint32(i));
-        }
-        // What the official client reports as latency: the mean gap between
-        // acks, refreshed once a second.
-        const qint64 now = m_clock.nsecsElapsed() / 1000;
-        if (m_lastAckUs >= 0) {
-            m_ackGapSum += now - m_lastAckUs;
-            ++m_ackGaps;
-        }
-        m_lastAckUs = now;
-        if (now - m_latencyAtUs >= 1000000) {
-            m_latency = m_ackGaps ? quint32(m_ackGapSum / m_ackGaps) : 0;
-            m_ackGapSum = 0;
-            m_ackGaps = 0;
-            m_latencyAtUs = now;
         }
     }
 
@@ -556,7 +546,7 @@ private:
             m_cond.wakeAll();
         }
         int cfmLeft = m_reg.valid() ? 5 : 0; // tell the register which route won
-        qint64 nextAck = 0, nextHb = 0, nextResend = kResendMs, nextCfm = 0;
+        qint64 nextAck = 0, nextHb = 0, nextResend = kResendMs, nextCfm = 0, nextStats = 2000;
         qint64 lastRx = 0;
         QByteArray data;
         Addr from;
@@ -589,6 +579,13 @@ private:
                 sendTo(m_camera, buildAck());
                 nextAck = now + kAckMs;
             }
+            if (now >= nextStats) {
+                qCDebug(lcProto) << "P2P" << m_uid << "rx" << m_stPkts << "pkts" << m_stBytes / 1024
+                                 << "KiB dups" << m_stDups << "want" << m_want << "held"
+                                 << m_received.size() << "unacked tx" << m_sent.size();
+                m_stPkts = m_stBytes = m_stDups = 0;
+                nextStats = now + 2000;
+            }
             if (now >= nextHb) {
                 heartbeat();
                 nextHb = now + kHeartbeatMs;
@@ -617,6 +614,10 @@ private:
                     continue;
                 lastRx = m_clock.elapsed();
                 if (pkt.kind == Packet::Kind::Data && pkt.connectionId == m_cid) {
+                    ++m_stPkts;
+                    m_stBytes += pkt.payload.size();
+                    if (pkt.packetId < m_want || m_received.count(pkt.packetId))
+                        ++m_stDups;
                     if (pkt.packetId >= m_want)
                         m_received.emplace(pkt.packetId, pkt.payload);
                 } else if (pkt.kind == Packet::Kind::Ack && pkt.connectionId == m_cid) {
@@ -683,8 +684,7 @@ private:
     std::map<quint32, QByteArray> m_sent;
     quint32 m_want = 0;
     std::map<quint32, QByteArray> m_received;
-    quint32 m_latency = 0;
-    qint64 m_lastAckUs = -1, m_ackGapSum = 0, m_ackGaps = 0, m_latencyAtUs = 0;
+    qint64 m_stPkts = 0, m_stBytes = 0, m_stDups = 0; // debug stats
 };
 
 } // namespace

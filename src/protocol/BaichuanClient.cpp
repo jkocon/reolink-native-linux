@@ -197,7 +197,7 @@ void BaichuanClient::run()
                 const QByteArray stop =
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<body><Preview version=\"1.1\">\n"
                     "<channelId>" + QByteArray::number(m_p.channel) + "</channelId>\n<handle>" +
-                    QByteArray::number(m_p.mainStream ? 0 : 256) + "</handle>\n</Preview></body>\n";
+                    QByteArray::number(previewHandle()) + "</handle>\n</Preview></body>\n";
                 link->write(frame(4, m_p.channel, m_p.mainStream ? 0 : 1, 20, 0, 0x6414,
                                   bc::seal(m_cipher, stop, aesKey, m_p.channel)));
                 link->flush();
@@ -207,6 +207,18 @@ void BaichuanClient::run()
     QMutexLocker lock(&m_mutex);
     m_finished = true;
     m_cond.wakeAll();
+}
+
+// The preview's <handle>: 0 for the main stream, 256 for the sub stream. A
+// device keeps one preview per handle per session and a new request replaces
+// the old, so on a shared (UID) session, where one connection carries every
+// camera, each channel gets handles of its own.
+int BaichuanClient::previewHandle() const
+{
+    const int base = m_p.mainStream ? 0 : 256;
+    // Measured on an NVR over P2P: with one handle per stream type only the
+    // last preview requested streamed; base + channel lets all 13 run at once.
+    return BcLink::isUid(m_p.host) ? base + m_p.channel : base;
 }
 
 bool BaichuanClient::connectAndLogin(std::unique_ptr<BcLink> &link, QByteArray &aesKey)
@@ -282,7 +294,7 @@ bool BaichuanClient::startStream(BcLink &sock, const QByteArray &aesKey)
         QByteArray preview =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<body><Preview version=\"1.1\">\n"
             "<channelId>" + QByteArray::number(m_p.channel) + "</channelId>\n<handle>" +
-            QByteArray::number(m_p.mainStream ? 0 : 256) + "</handle>\n<streamType>" +
+            QByteArray::number(previewHandle()) + "</handle>\n<streamType>" +
             streamName.toUtf8() + "</streamType>\n</Preview></body>\n";
         sock.write(frame(3, m_p.channel, streamByte, 20, 0, 0x6414, bc::seal(m_cipher, preview, aesKey, m_p.channel)));
         sock.flush();

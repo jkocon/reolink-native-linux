@@ -199,6 +199,8 @@ public:
             c->streams[st] = withTag(m, st);
         else if (cmd == 4)
             c->streams.erase(st);
+        qCDebug(lcProto) << "shared" << uid << "-> cmd" << cmd << "ch" << quint8(m.at(12))
+                         << "tag" << tag << "as" << st << "len" << m.size();
         sendLocked(withTag(m, st));
     }
 
@@ -265,6 +267,10 @@ private:
             }
             return;
         }
+        if (m_logged[tag]++ < 2 || cmd != 3)
+            qCDebug(lcProto) << "shared" << uid << "<- cmd" << cmd << "tag" << tag << "ch"
+                             << quint8(m.at(12)) << "status" << statusOf(m) << "len" << m.size()
+                             << (m_routes.count(tag) ? "" : "(unrouted)");
         auto r = m_routes.find(tag);
         if (r != m_routes.end()) {
             deliver(r->second.client, withTag(m, r->second.tag));
@@ -290,6 +296,7 @@ private:
     std::vector<std::pair<VirtualLink *, quint16>> m_helloWait;
     std::vector<std::pair<VirtualLink *, std::pair<quint16, QByteArray>>> m_loginWait;
     std::map<quint32, QByteArray> m_pushes;
+    std::map<quint16, int> m_logged; // debug: messages logged per tag
     QElapsedTimer m_idle;
 };
 

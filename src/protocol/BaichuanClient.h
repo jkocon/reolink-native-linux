@@ -90,6 +90,7 @@ private:
     void sendPlayback(BcLink &sock, const QByteArray &aesKey, qint64 startEpoch);
     void pumpMedia(BcLink &sock, const QByteArray &aesKey, quint16 streamMsgNum);
     void pushAnnexB(const QByteArray &bytes);
+    int previewHandle() const;
 
     Params m_p;
     std::thread m_thread;
