@@ -380,6 +380,65 @@ QVector<BaichuanControl::ChannelSlot> BaichuanControl::parseChannelInfoList(cons
     return out;
 }
 
+QByteArray BaichuanControl::snapshot(int channel, bool mainStream, int timeoutMs)
+{
+    const QByteArray ch = QByteArray::number(channel);
+    const QByteArray req = QByteArrayLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<body>\n"
+                                             "<Snap version=\"1.1\">\n<channelId>")
+        + ch + "</channelId>\n<logicChannel>" + ch
+        + "</logicChannel>\n<time>0</time>\n<fullFrame>0</fullFrame>\n<streamType>"
+        + (mainStream ? "main" : "sub") + "</streamType>\n</Snap>\n</body>\n";
+    quint16 status = 0;
+    const QByteArray info = transact(109, channel, req, &status);
+    const int p = info.indexOf("<pictureSize>");
+    if (status != 200 || p < 0) {
+        qCWarning(lcProto) << m_p.host << "Baichuan: snapshot of channel" << channel
+                           << "refused, status" << status;
+        return {};
+    }
+    const int expected = info.mid(p + 13, info.indexOf("</pictureSize>", p) - p - 13).toInt();
+    const quint8 chId = static_cast<quint8>(channel + 1);
+    QByteArray jpeg;
+    QElapsedTimer timer;
+    timer.start();
+    // The picture may come under any message number: take every cmd 109.
+    while (timer.elapsed() < timeoutMs) {
+        Msg m;
+        if (!recvMatch(m_sock.get(), m_netBuf, 109, m, int(timeoutMs - timer.elapsed())))
+            break;
+        if (m.status != 200 && m.status != 201)
+            break;
+        int encLen = 0;
+        if (m.payloadOffset > 0 && m.payloadOffset <= quint32(m.body.size())) {
+            const QByteArray ext =
+                bc::open(m_cipher, m.body.left(int(m.payloadOffset)), m_aesKey, chId);
+            if (!ext.contains("<binaryData>1</binaryData>"))
+                continue; // not part of the picture
+            const int e = ext.indexOf("<encryptLen>");
+            if (e >= 0)
+                encLen = ext.mid(e + 12, ext.indexOf("</encryptLen>", e) - e - 12).toInt();
+        } else if (m.status == 200) {
+            continue;
+        }
+        const QByteArray payload = m.body.mid(int(m.payloadOffset));
+        jpeg += encLen > 0 && m_cipher == bc::Cipher::Aes
+            ? bc::aesCfb(payload.left(encLen), m_aesKey, true) + payload.mid(encLen)
+            : payload;
+        // The last part has status 201; read up to it even with every byte in
+        // hand, or it would be taken for the reply to the next request.
+        if (m.status == 201)
+            break;
+    }
+    if (jpeg.size() < expected || !jpeg.startsWith("\xFF\xD8")) {
+        qCWarning(lcProto) << m_p.host << "Baichuan: snapshot of channel" << channel
+                           << "incomplete:" << jpeg.size() << "of" << expected << "bytes";
+        return {};
+    }
+    qCDebug(lcProto) << m_p.host << "Baichuan: snapshot of channel" << channel << jpeg.size()
+                     << "bytes in" << timer.elapsed() << "ms";
+    return jpeg.left(expected > 0 ? expected : jpeg.size());
+}
+
 QByteArray BaichuanControl::waitForPush(quint32 cmdId, int timeoutMs)
 {
     if (!isOpen())

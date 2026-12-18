@@ -1991,12 +1991,31 @@ void DeviceManager::captureEventThumbnail(qint64 hostId, int channel, qint64 eve
 {
     const int row = rowOfHostChannel(hostId, channel);
     auto client = clientFor(row);
-    if (!client)
+    // A device with no HTTP (Baichuan-only, or reached by UID) sends the
+    // picture over Baichuan instead (shared session for a UID).
+    BaichuanControl::Params bcp;
+    if (!client && row >= 0) {
+        const Entry &e = m_entries.at(row);
+        if (e.rec.transport != QLatin1String("baichuan") || e.password.isEmpty())
+            return;
+        bcp.host = e.rec.addr;
+        bcp.port = e.rec.port > 0 ? e.rec.port : 9000;
+        bcp.username = e.rec.username;
+        bcp.password = e.password;
+    }
+    if (!client && bcp.host.isEmpty())
         return; // silent: an event without a thumbnail still shows its placeholder
     const int ch = channel;
-    m_pending.addFuture(QtConcurrent::run([this, client, ch, eventId] {
+    m_pending.addFuture(QtConcurrent::run([this, client, bcp, ch, eventId] {
         QString error;
-        const QByteArray jpeg = client->fetchSnapshot(ch, &error);
+        QByteArray jpeg;
+        if (client) {
+            jpeg = client->fetchSnapshot(ch, &error);
+        } else {
+            BaichuanControl bc(bcp);
+            if (bc.open())
+                jpeg = bc.snapshot(ch);
+        }
         if (jpeg.isEmpty())
             return;
         // Keep the camera's own full-resolution JPEG, byte for byte: it is the

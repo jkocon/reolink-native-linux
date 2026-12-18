@@ -119,6 +119,11 @@ public:
     // empty on timeout. Call before other RPCs: those skip and drop pushes.
     QByteArray waitForPush(quint32 cmdId, int timeoutMs);
 
+    // A JPEG of the channel's current picture (cmd 109: a Snap reply giving the
+    // size, then the picture in binary messages, the last with status 201), as
+    // in neolink's get_snapshot. Empty on failure.
+    QByteArray snapshot(int channel, bool mainStream = true, int timeoutMs = 30000);
+
     // Parse a command's config XML into a flat { leafTag: value } map (first
     // occurrence of each tag wins — fine because a device config's scalar tags
     // are unique). reqBody is an optional request XML some GETs need (e.g. AI
