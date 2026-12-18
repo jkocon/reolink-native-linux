@@ -111,7 +111,7 @@ Dialog {
             return;
         }
         if (addrField.text.trim().length === 0) {
-            errorText = qsTr("Enter the device's IP address or hostname.");
+            errorText = qsTr("Enter the device's IP address, hostname or UID.");
             return;
         }
         if (userField.text.trim().length === 0) {
@@ -467,7 +467,7 @@ Dialog {
 
                 ThemedField {
                     id: addrField
-                    placeholderText: qsTr("IP address or hostname")
+                    placeholderText: qsTr("IP address, hostname or UID")
                 }
                 ThemedField {
                     id: userField
@@ -512,7 +512,7 @@ Dialog {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("An NVR adds all its cameras automatically.")
+                    text: qsTr("An NVR adds all its cameras automatically. Enter a UID (on the device label or in the Reolink app) instead of an address to connect from anywhere over Reolink P2P.")
                     color: Theme.textMuted
                     font.pixelSize: 11
                 }

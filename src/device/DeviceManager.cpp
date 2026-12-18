@@ -21,6 +21,8 @@
 #include <QSettings>
 #include <QSet>
 #include <QTcpSocket>
+
+#include "protocol/BcLink.h"
 #include <QUrl>
 #include <QVariant>
 #include <QThread>
@@ -554,7 +556,8 @@ QHash<int, QByteArray> DeviceManager::roleNames() const
 void DeviceManager::testDevice(const QString &addr, const QString &username,
                                const QString &password, bool https, int port)
 {
-    const int portv = port > 0 ? port : (https ? 443 : 80);
+    // A UID can only be reached over Baichuan (P2P).
+    const int portv = BcLink::isUid(addr) ? 9000 : port > 0 ? port : (https ? 443 : 80);
     m_pending.addFuture(QtConcurrent::run([this, addr, username, password, https, portv] {
         if (portv == 9000) {
             const BaichuanSession::LoginResult result =
@@ -670,6 +673,12 @@ void DeviceManager::addDevice(const QString &addr, const QString &username,
     rec.addr = addr;
     rec.https = https;
     rec.port = port > 0 ? port : (https ? 443 : 80);
+    if (BcLink::isUid(addr)) { // reached over P2P, which carries Baichuan only
+        rec.addr = BcLink::uidOf(addr);
+        rec.name = rec.addr;
+        rec.https = false;
+        rec.port = 9000;
+    }
     rec.transport = rec.port == 9000 ? QStringLiteral("baichuan") : QStringLiteral("http");
     rec.username = username;
     rec.id = m_db->addHost(rec);
@@ -1044,7 +1053,11 @@ void DeviceManager::validateAsync(qint64 hostId, const QString &newPassword, boo
                 }
                 // A quick look at the HTTP and RTSP ports (closed ports refuse
                 // at once on a LAN; 400 ms caps a filtered one).
+                // A UID device is reached over P2P only: no ports to look at.
+                const bool viaUid = BcLink::isUid(rec.addr);
                 auto portOpen = [&](quint16 port) {
+                    if (viaUid)
+                        return true;
                     QTcpSocket s;
                     s.connectToHost(rec.addr, port);
                     const bool open = s.waitForConnected(400);

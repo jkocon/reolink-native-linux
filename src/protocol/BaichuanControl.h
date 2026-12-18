@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <memory>
 
-class QTcpSocket;
+namespace rl { class BcLink; }
 
 // Synchronous Baichuan (BC, TCP 9000) settings/config RPC client — the transport
 // the official Reolink apps use for reading/writing device settings. The NVR's
@@ -157,7 +157,7 @@ public:
 
 private:
     Params m_p;
-    std::unique_ptr<QTcpSocket> m_sock;
+    std::unique_ptr<BcLink> m_sock;
     QByteArray m_aesKey;
     bc::Cipher m_cipher = bc::Cipher::Aes; // what the device chose at login
     QByteArray m_netBuf;      // socket bytes buffered past the last parsed reply

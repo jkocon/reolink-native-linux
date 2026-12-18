@@ -1,0 +1,35 @@
+# Fork with UID (P2P) connections: https://github.com/jkocon/reolink-native-linux (branch p2p-uid)
+pkgname=reolink-native-linux-p2p
+pkgver=0.3.6.p2p
+pkgrel=1
+pkgdesc="Native Linux desktop client for Reolink cameras and NVRs, with UID (P2P) connections (fork)"
+arch=('x86_64')
+url="https://github.com/jkocon/reolink-native-linux"
+license=('AGPL-3.0-or-later' 'MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'ffmpeg' 'curl' 'libsecret' 'sqlite')
+makedepends=('cmake' 'git' 'qt6-shadertools' 'qt6-tools')
+provides=('reolink-native-linux')
+conflicts=('reolink-native-linux')
+source=("$pkgname::git+$url.git#branch=p2p-uid")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  printf "0.3.6.p2p.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cmake -S "$pkgname" -B build -G "Unix Makefiles" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build -j"$(nproc)"
+}
+
+check() {
+  ctest --test-dir build --output-on-failure -R test_p2p
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$pkgname/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 "$pkgname/LICENSE-AGPL" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-AGPL"
+}

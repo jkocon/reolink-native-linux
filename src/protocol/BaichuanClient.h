@@ -10,9 +10,10 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <thread>
 
-class QTcpSocket;
+namespace rl { class BcLink; }
 
 // Native Reolink "Baichuan" (BC, TCP 9000) client — the transport the official
 // apps use, and the only one that streams the HEVC main stream in real time for
@@ -84,10 +85,10 @@ public:
 
 private:
     void run();                                    // worker entry
-    bool connectAndLogin(QTcpSocket &sock, QByteArray &aesKey);
-    bool startStream(QTcpSocket &sock, const QByteArray &aesKey);
-    void sendPlayback(QTcpSocket &sock, const QByteArray &aesKey, qint64 startEpoch);
-    void pumpMedia(QTcpSocket &sock, const QByteArray &aesKey, quint16 streamMsgNum);
+    bool connectAndLogin(std::unique_ptr<BcLink> &link, QByteArray &aesKey);
+    bool startStream(BcLink &sock, const QByteArray &aesKey);
+    void sendPlayback(BcLink &sock, const QByteArray &aesKey, qint64 startEpoch);
+    void pumpMedia(BcLink &sock, const QByteArray &aesKey, quint16 streamMsgNum);
     void pushAnnexB(const QByteArray &bytes);
 
     Params m_p;

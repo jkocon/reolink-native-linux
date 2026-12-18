@@ -5,7 +5,7 @@
 
 #include <QDateTime>
 #include <QElapsedTimer>
-#include <QTcpSocket>
+#include "protocol/BcLink.h"
 #include <QThread>
 #include <QtEndian>
 
@@ -187,22 +187,23 @@ void BaichuanClient::pushAnnexB(const QByteArray &bytes)
 
 void BaichuanClient::run()
 {
-    QTcpSocket sock;
+    std::unique_ptr<BcLink> link;
     QByteArray aesKey;
-    if (connectAndLogin(sock, aesKey) && !m_abort.load()) {
-        if (startStream(sock, aesKey))
-            pumpMedia(sock, aesKey, /*streamMsgNum=*/20);
+    if (connectAndLogin(link, aesKey) && !m_abort.load()) {
+        if (startStream(*link, aesKey))
+            pumpMedia(*link, aesKey, /*streamMsgNum=*/20);
     }
     QMutexLocker lock(&m_mutex);
     m_finished = true;
     m_cond.wakeAll();
 }
 
-bool BaichuanClient::connectAndLogin(QTcpSocket &sock, QByteArray &aesKey)
+bool BaichuanClient::connectAndLogin(std::unique_ptr<BcLink> &link, QByteArray &aesKey)
 {
-    sock.connectToHost(m_p.host, static_cast<quint16>(m_p.port));
-    if (!sock.waitForConnected(5000))
+    link = BcLink::open(m_p.host, m_p.port, 5000, nullptr, &m_abort);
+    if (!link)
         return false;
+    BcLink &sock = *link;
 
     QByteArray netBuf;
     auto recvMatch = [&](quint16 wantMsgNum, Msg &out) -> bool {
@@ -255,7 +256,7 @@ bool BaichuanClient::connectAndLogin(QTcpSocket &sock, QByteArray &aesKey)
     return loginReply.code == 200;
 }
 
-bool BaichuanClient::startStream(QTcpSocket &sock, const QByteArray &aesKey)
+bool BaichuanClient::startStream(BcLink &sock, const QByteArray &aesKey)
 {
     const quint8 streamByte = m_p.mainStream ? 0 : 1;
     const QString streamName = m_p.mainStream ? QStringLiteral("mainStream")
@@ -285,7 +286,7 @@ bool BaichuanClient::startStream(QTcpSocket &sock, const QByteArray &aesKey)
 // start playback and to seek in place. Structure verified across independent
 // PCAP-derived implementations: a FileInfoList/FileInfo with the channel, stream,
 // and a start/end time range.
-void BaichuanClient::sendPlayback(QTcpSocket &sock, const QByteArray &aesKey, qint64 startEpoch)
+void BaichuanClient::sendPlayback(BcLink &sock, const QByteArray &aesKey, qint64 startEpoch)
 {
     const quint8 streamByte = m_p.mainStream ? 0 : 1;
     const QByteArray streamName = m_p.mainStream ? QByteArrayLiteral("mainStream")
@@ -319,7 +320,7 @@ bool BaichuanClient::seek(qint64 startEpoch)
     return true;
 }
 
-void BaichuanClient::pumpMedia(QTcpSocket &sock, const QByteArray &aesKey, quint16 streamMsgNum)
+void BaichuanClient::pumpMedia(BcLink &sock, const QByteArray &aesKey, quint16 streamMsgNum)
 {
     BcMediaParser parser;
     bool started = false;
@@ -457,7 +458,7 @@ void BaichuanClient::pumpMedia(QTcpSocket &sock, const QByteArray &aesKey, quint
                 // no longer connected, so without this exit a dropped connection
                 // turns the loop into a busy-spin at 100% CPU — and the reader
                 // blocks forever on a stream that never finishes.
-                if (sock.state() != QAbstractSocket::ConnectedState &&
+                if (!sock.isConnected() &&
                     sock.bytesAvailable() == 0) {
                     qCWarning(lcProto) << m_p.host << "baichuan stream: connection closed ("
                                        << sock.errorString() << ")";

@@ -2,7 +2,7 @@
 
 #include "protocol/BcCrypto.h"
 
-#include <QTcpSocket>
+#include "protocol/BcLink.h"
 #include <QXmlStreamReader>
 #include <QStringList>
 #include <QtEndian>
@@ -106,7 +106,7 @@ bool parseMessage(QByteArray &buf, Msg &m)
     return true;
 }
 
-bool recvMatch(QTcpSocket &sock, QByteArray &netBuf, quint32 wantCmd, Msg &out)
+bool recvMatch(BcLink &sock, QByteArray &netBuf, quint32 wantCmd, Msg &out)
 {
     for (int i = 0; i < 40; ++i) {
         while (parseMessage(netBuf, out))
@@ -119,7 +119,7 @@ bool recvMatch(QTcpSocket &sock, QByteArray &netBuf, quint32 wantCmd, Msg &out)
     return false;
 }
 
-bool getNonce(QTcpSocket &sock, QByteArray &netBuf, QString *nonce)
+bool getNonce(BcLink &sock, QByteArray &netBuf, QString *nonce)
 {
     sock.write(helloMessage());
     sock.flush();
@@ -270,13 +270,12 @@ QString failMessage(BaichuanSession::FailKind kind)
 
 bool BaichuanSession::probe(const QString &host, int port)
 {
-    QTcpSocket sock;
-    sock.connectToHost(host, static_cast<quint16>(port));
-    if (!sock.waitForConnected(500))
+    const std::unique_ptr<BcLink> link = BcLink::open(host, port, 500);
+    if (!link)
         return false;
     QByteArray netBuf;
     QString nonce;
-    return getNonce(sock, netBuf, &nonce) && !nonce.isEmpty();
+    return getNonce(*link, netBuf, &nonce) && !nonce.isEmpty();
 }
 
 BaichuanSession::DeviceInfo BaichuanSession::parseDeviceInfo(const QByteArray &xml)
@@ -289,13 +288,16 @@ BaichuanSession::LoginResult BaichuanSession::login(const QString &host, int por
                                                     const QString &password)
 {
     LoginResult out;
-    QTcpSocket sock;
-    sock.connectToHost(host, static_cast<quint16>(port));
-    if (!sock.waitForConnected(5000)) {
+    QString linkError;
+    const std::unique_ptr<BcLink> link = BcLink::open(host, port, 5000, &linkError);
+    if (!link) {
         out.failKind = FailKind::Transport;
-        out.error = failMessage(out.failKind);
+        out.error = BcLink::isUid(host)
+                        ? QStringLiteral("couldn't reach the device by its UID: %1").arg(linkError)
+                        : failMessage(out.failKind);
         return out;
     }
+    BcLink &sock = *link;
 
     QByteArray netBuf;
     QString nonce;

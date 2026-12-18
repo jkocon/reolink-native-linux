@@ -41,6 +41,9 @@ add_library(reolink_core STATIC
     src/protocol/BaichuanSettings.h src/protocol/BaichuanSettings.cpp
     src/protocol/BaichuanRecording.h src/protocol/BaichuanRecording.cpp
     src/protocol/BaichuanSession.h src/protocol/BaichuanSession.cpp
+    src/protocol/BcLink.h src/protocol/BcLink.cpp
+    src/protocol/BcP2p.h src/protocol/BcP2p.cpp
+    src/protocol/BcUdp.h src/protocol/BcUdp.cpp
     src/device/DeviceManager.h src/device/DeviceManager.cpp
     src/device/NativePtzLink.h src/device/NativePtzLink.cpp
     src/device/DeviceDiscovery.h src/device/DeviceDiscovery.cpp
@@ -167,7 +170,7 @@ endforeach()
 # Tests
 # ---------------------------------------------------------------------------
 enable_testing()
-foreach(t IN ITEMS test_protocol test_database test_singleinstance test_tls test_baichuan test_rtsp_teardown test_logging)
+foreach(t IN ITEMS test_protocol test_database test_singleinstance test_tls test_baichuan test_rtsp_teardown test_logging test_p2p)
     qt_add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE reolink_core Qt6::Test)
     add_test(NAME ${t} COMMAND ${t})
@@ -176,3 +179,4 @@ endforeach()
 # test_tls stands up a TLS server and drives a real FFmpeg open on a worker
 # thread; it needs longer than the default and its own network permission.
 set_tests_properties(test_tls PROPERTIES TIMEOUT 90)
+target_compile_definitions(test_p2p PRIVATE BCUDP_SAMPLES="${CMAKE_SOURCE_DIR}/tests/data/bcudp")

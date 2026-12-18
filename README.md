@@ -1,3 +1,13 @@
+> **This is a fork with UID (P2P) connections**, licensed **AGPL-3.0**.
+> Enter a device's UID instead of its address in *Add device* and the app finds it on your LAN
+> or through Reolink's P2P servers (direct, hole-punched or relayed), the way the official apps
+> do. The P2P transport (`src/protocol/BcUdp.*`, `BcP2p.*`) is ported from
+> [neolink](https://github.com/QuantumEntangledAndy/neolink) (AGPL-3.0), so this fork as a whole
+> is distributed under the [AGPL-3.0](LICENSE-AGPL); upstream code keeps its MIT notice
+> ([LICENSE](LICENSE)). Not affiliated with upstream — report P2P problems here, not there.
+> **Status: untested against real hardware yet.** The packet codec is checked against neolink's
+> captures and the transport against a simulated lossy device.
+
 <p align="center">
   <img src="packaging/io.github.todesengelx.ReolinkLinux.svg" width="104" alt="">
 </p>
@@ -118,7 +128,7 @@ Requires Qt 6.5+ (base / declarative / multimedia / shadertools / tools), FFmpeg
 
 ## Licensing
 
-MIT — see [LICENSE](LICENSE). Toolbar icons are Google's Material Symbols (Apache 2.0, see [src/ui/icons](src/ui/icons/README.md)). All runtime dependencies are LGPL/MIT/Apache and dynamically linked; the Flatpak bundles its own LGPL build of FFmpeg. The protocol layer is implemented from the MIT-licensed `reolink_aio` reference and Reolink's published HTTP API, documented wire facts and our own captures of the official app's traffic — **never** from AGPL-licensed code.
+This fork: AGPL-3.0 — see [LICENSE-AGPL](LICENSE-AGPL); the P2P transport is derived from AGPL-3.0 neolink. Upstream code: MIT — see [LICENSE](LICENSE). Toolbar icons are Google's Material Symbols (Apache 2.0, see [src/ui/icons](src/ui/icons/README.md)). All runtime dependencies are LGPL/MIT/Apache and dynamically linked; the Flatpak bundles its own LGPL build of FFmpeg. Upstream's protocol layer is implemented from the MIT-licensed `reolink_aio` reference and Reolink's published HTTP API, documented wire facts and captures of the official app's traffic; this fork adds the AGPL-derived P2P transport on top.
 
 ## Disclaimer
 

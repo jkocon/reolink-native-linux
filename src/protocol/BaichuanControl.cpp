@@ -5,7 +5,7 @@
 #include "protocol/BcCrypto.h"
 
 #include <QElapsedTimer>
-#include <QTcpSocket>
+#include "protocol/BcLink.h"
 #include <QList>
 #include <QXmlStreamReader>
 #include <QtEndian>
@@ -128,7 +128,7 @@ BaichuanControl::~BaichuanControl()
 
 bool BaichuanControl::isOpen() const
 {
-    return m_sock && m_sock->state() == QAbstractSocket::ConnectedState;
+    return m_sock && m_sock->isConnected();
 }
 
 void BaichuanControl::close()
@@ -144,7 +144,7 @@ void BaichuanControl::close()
 
 // Read messages until one with the wanted cmd_id arrives (skipping unsolicited
 // pushes like cmd 580). False on timeout/abort.
-static bool recvMatch(QTcpSocket *sock, QByteArray &netBuf, quint32 wantCmd, Msg &out,
+static bool recvMatch(BcLink *sock, QByteArray &netBuf, quint32 wantCmd, Msg &out,
                       int timeoutMs)
 {
     QElapsedTimer timer;
@@ -163,7 +163,7 @@ static bool recvMatch(QTcpSocket *sock, QByteArray &netBuf, quint32 wantCmd, Msg
     return false;
 }
 
-static bool recvMatchAny(QTcpSocket *sock, QByteArray &netBuf, const QList<quint32> &wantCmds,
+static bool recvMatchAny(BcLink *sock, QByteArray &netBuf, const QList<quint32> &wantCmds,
                          Msg &out)
 {
     for (int i = 0; i < 40; ++i) {
@@ -180,13 +180,12 @@ static bool recvMatchAny(QTcpSocket *sock, QByteArray &netBuf, const QList<quint
 bool BaichuanControl::open()
 {
     m_lastFailure = FailureKind::None;
-    m_sock = std::make_unique<QTcpSocket>();
-    m_sock->connectToHost(m_p.host, static_cast<quint16>(m_p.port));
-    if (!m_sock->waitForConnected(m_p.connectTimeoutMs)) {
+    QString linkError;
+    m_sock = BcLink::open(m_p.host, m_p.port, m_p.connectTimeoutMs, &linkError);
+    if (!m_sock) {
         qCWarning(lcProto) << m_p.host << "Baichuan: can't connect to port" << m_p.port << "-"
-                           << m_sock->errorString();
+                           << linkError;
         m_lastFailure = FailureKind::Transport;
-        m_sock.reset();
         return false;
     }
 
