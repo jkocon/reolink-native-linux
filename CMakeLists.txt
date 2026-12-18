@@ -43,6 +43,7 @@ add_library(reolink_core STATIC
     src/protocol/BaichuanSession.h src/protocol/BaichuanSession.cpp
     src/protocol/BcLink.h src/protocol/BcLink.cpp
     src/protocol/BcP2p.h src/protocol/BcP2p.cpp
+    src/protocol/BcShared.h src/protocol/BcShared.cpp
     src/protocol/BcUdp.h src/protocol/BcUdp.cpp
     src/device/DeviceManager.h src/device/DeviceManager.cpp
     src/device/NativePtzLink.h src/device/NativePtzLink.cpp

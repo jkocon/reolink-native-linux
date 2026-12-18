@@ -40,9 +40,15 @@ public:
     // (port is then unused). Blocks up to timeoutMs (a UID gets at least 20 s,
     // as P2P setup takes several round trips). `abort`, when set, cuts the
     // wait short. Returns null on failure, with the reason in *error.
+    //
+    // With `shared` (the default), every client of one UID runs over a single
+    // Baichuan session (BcShared): a P2P device allows only a few. Pass false
+    // for a stream that can't be stopped on a shared session (recorded
+    // playback); it then gets a P2P connection of its own.
     static std::unique_ptr<BcLink> open(const QString &host, int port, int timeoutMs,
                                         QString *error = nullptr,
-                                        const std::atomic<bool> *abort = nullptr);
+                                        const std::atomic<bool> *abort = nullptr,
+                                        bool shared = true);
 };
 
 } // namespace rl

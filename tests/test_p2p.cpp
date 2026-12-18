@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // BcUdp samples in tests/data/bcudp are captures from neolink's test suite.
+#include "protocol/BcCrypto.h"
 #include "protocol/BcLink.h"
 #include "protocol/BcUdp.h"
 
 #include <QFile>
+#include <QtEndian>
 #include <QRandomGenerator>
 #include <QtTest>
 
@@ -29,15 +31,46 @@ static QByteArray sample(const char *name)
     return f.readAll();
 }
 
+// Baichuan framing for the fake NVR and its test clients.
+static QByteArray bcFrame(quint32 cmd, quint8 ch, quint16 tag, quint16 status, quint16 cls,
+                          const QByteArray &body)
+{
+    QByteArray m(cls == 0x6514 ? 20 : 24, 0);
+    qToLittleEndian<quint32>(0x0ABCDEF0, m.data());
+    qToLittleEndian<quint32>(cmd, m.data() + 4);
+    qToLittleEndian<quint32>(quint32(body.size()), m.data() + 8);
+    m[12] = char(ch);
+    qToLittleEndian<quint16>(tag, m.data() + 14);
+    qToLittleEndian<quint16>(status, m.data() + 16);
+    qToLittleEndian<quint16>(cls, m.data() + 18);
+    return m + body;
+}
+
+static bool bcTake(QByteArray &buf, QByteArray *m)
+{
+    if (buf.size() < 20)
+        return false;
+    const quint16 cls = qFromLittleEndian<quint16>(buf.constData() + 18);
+    const int len = (cls == 0x6514 ? 20 : 24) + int(qFromLittleEndian<quint32>(buf.constData() + 8));
+    if (buf.size() < len)
+        return false;
+    *m = buf.left(len);
+    buf.remove(0, len);
+    return true;
+}
+static quint32 bcCmd(const QByteArray &m) { return qFromLittleEndian<quint32>(m.constData() + 4); }
+static quint16 bcTag(const QByteArray &m) { return qFromLittleEndian<quint16>(m.constData() + 14); }
+static quint16 bcStatus(const QByteArray &m) { return qFromLittleEndian<quint16>(m.constData() + 16); }
+
 // A device on loopback that answers the local P2P request and echoes the
-// Baichuan bytes it gets. It drops the first copy of some packets both ways,
+// Baichuan bytes it gets (or, with `baichuan`, plays a minimal NVR). It drops the first copy of some packets both ways,
 // so resends and the ack map are exercised.
 class FakeDevice
 {
 public:
     static constexpr qint32 kDid = 77;
 
-    FakeDevice()
+    explicit FakeDevice(bool baichuan = false) : m_baichuan(baichuan)
     {
         m_fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         sockaddr_in s{};
@@ -59,6 +92,9 @@ public:
     quint16 port = 0;
     std::atomic<bool> sawDisconnect{false};
     std::atomic<int> resendsSeen{0};
+    std::atomic<int> connects{0}; // P2P connections set up
+    std::atomic<int> logins{0};   // Baichuan logins received
+    std::atomic<int> stops{0};    // cmd 4 received
 
 private:
     void send(const QByteArray &b)
@@ -92,6 +128,8 @@ private:
             if (pkt.kind == Packet::Kind::Disc) {
                 if (pkt.msg == QLatin1String("C2D_C")
                     && pkt.field(QStringLiteral("uid")) == QLatin1String("TESTUID00000000A")) {
+                    if (pkt.intField(QStringLiteral("cid")) != cid)
+                        ++connects;
                     cid = pkt.intField(QStringLiteral("cid"));
                     send(encodeDisc(pkt.tid,
                                     message(QStringLiteral("D2C_C_R"),
@@ -127,6 +165,8 @@ private:
                 if (!received.empty())
                     for (quint32 i = want; i <= received.rbegin()->first; ++i)
                         map.append(char(received.count(i) ? 1 : 0));
+                if (m_baichuan)
+                    echo = nvr(echo);
                 send(want ? encodeAck(cid, 0, want - 1, 0, map)
                           : encodeAck(cid, 0xFFFFFFFFu, 0xFFFFFFFFu, 0, map));
                 for (int at = 0; at < echo.size(); at += 1000) {
@@ -140,6 +180,36 @@ private:
         }
     }
 
+    // Answer complete Baichuan messages: hello, login, preview start/stop.
+    QByteArray nvr(const QByteArray &in)
+    {
+        m_bcIn += in;
+        QByteArray out, m;
+        while (bcTake(m_bcIn, &m)) {
+            const quint32 cmd = bcCmd(m);
+            const quint16 cls = qFromLittleEndian<quint16>(m.constData() + 18);
+            if (cmd == 1 && cls == 0x6514) {
+                out += bcFrame(1, 0, bcTag(m), 0xDD01, 0x0000,
+                               bc::xorCrypt("<body><Encryption><nonce>N0NCE</nonce>"
+                                            "</Encryption></body>",
+                                            0));
+            } else if (cmd == 1) {
+                ++logins;
+                out += bcFrame(1, 0, bcTag(m), 200, 0x0000, QByteArray());
+            } else if (cmd == 3) {
+                const quint8 ch = quint8(m.at(12));
+                for (int i = 0; i < 3; ++i)
+                    out += bcFrame(3, ch, bcTag(m), 0, 0x0000,
+                                   "media-" + QByteArray::number(ch));
+            } else if (cmd == 4) {
+                ++stops;
+            }
+        }
+        return out;
+    }
+
+    bool m_baichuan = false;
+    QByteArray m_bcIn;
     int m_fd = -1;
     sockaddr_in m_client{};
     std::atomic<bool> m_stop{false};
@@ -245,8 +315,8 @@ private slots:
         FakeDevice dev;
         qputenv("REOLINK_P2P_TEST_DEST", "127.0.0.1:" + QByteArray::number(dev.port));
         QString err;
-        std::unique_ptr<BcLink> link =
-            BcLink::open(QStringLiteral("TESTUID00000000A"), 9000, 5000, &err);
+        std::unique_ptr<BcLink> link = BcLink::open(QStringLiteral("TESTUID00000000A"), 9000,
+                                                    5000, &err, nullptr, /*shared=*/false);
         QVERIFY2(link, qPrintable(err));
         QVERIFY(link->isConnected());
 
@@ -266,6 +336,72 @@ private slots:
 
         link.reset();
         QTRY_VERIFY_WITH_TIMEOUT(dev.sawDisconnect.load(), 2000);
+        qunsetenv("REOLINK_P2P_TEST_DEST");
+    }
+
+    // Several clients of one UID share one P2P connection and one login, get
+    // their own replies and media, and a leaving client's preview is stopped.
+    void sharedSessionMultiplexesClients()
+    {
+        FakeDevice dev(/*baichuan=*/true);
+        qputenv("REOLINK_P2P_TEST_DEST", "127.0.0.1:" + QByteArray::number(dev.port));
+        const QString uid = QStringLiteral("TESTUID00000000A");
+
+        auto readMsg = [](BcLink &l, QByteArray &buf, QByteArray *m) {
+            QElapsedTimer t;
+            t.start();
+            while (!bcTake(buf, m)) {
+                if (t.elapsed() > 5000)
+                    return false;
+                if (l.waitForReadyRead(100))
+                    buf += l.readAll();
+            }
+            return true;
+        };
+        auto login = [&](BcLink &l, QByteArray &buf, const QByteArray &user) {
+            l.write(bcFrame(1, 0, 1, 0xDC12, 0x6514, {}));
+            QByteArray m;
+            if (!readMsg(l, buf, &m) || bcCmd(m) != 1)
+                return -1;
+            const QByteArray body = "<body><LoginUser><userName>" + user
+                                    + "</userName><password>PW</password></LoginUser></body>";
+            l.write(bcFrame(1, 0, 1, 0, 0x6414, bc::xorCrypt(body, 0)));
+            if (!readMsg(l, buf, &m) || bcCmd(m) != 1)
+                return -1;
+            return int(bcStatus(m));
+        };
+
+        QString err;
+        auto a = BcLink::open(uid, 9000, 5000, &err);
+        QVERIFY2(a, qPrintable(err));
+        auto b = BcLink::open(uid, 9000, 5000, &err);
+        QVERIFY2(b, qPrintable(err));
+        QByteArray bufA, bufB, bufC, m;
+        QCOMPARE(login(*a, bufA, "USER"), 200);
+        QCOMPARE(login(*b, bufB, "USER"), 200);
+        auto c = BcLink::open(uid, 9000, 5000, &err);
+        QCOMPARE(login(*c, bufC, "OTHER"), 401); // not the session's credentials
+        QCOMPARE(dev.connects.load(), 1);
+        QCOMPARE(dev.logins.load(), 1);
+
+        // Same client tag (20) on both: each still gets only its own stream.
+        a->write(bcFrame(3, 2, 20, 0, 0x6414, "start"));
+        b->write(bcFrame(3, 5, 20, 0, 0x6414, "start"));
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(readMsg(*a, bufA, &m));
+            QCOMPARE(bcTag(m), quint16(20));
+            QCOMPARE(m.mid(24), QByteArray("media-2"));
+            QVERIFY(readMsg(*b, bufB, &m));
+            QCOMPARE(bcTag(m), quint16(20));
+            QCOMPARE(m.mid(24), QByteArray("media-5"));
+        }
+
+        a.reset(); // its preview must be stopped on the device
+        QTRY_COMPARE_WITH_TIMEOUT(dev.stops.load(), 1, 3000);
+        QVERIFY(b->isConnected());
+        b.reset();
+        c.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(dev.stops.load(), 2, 3000);
         qunsetenv("REOLINK_P2P_TEST_DEST");
     }
 

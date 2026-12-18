@@ -190,8 +190,19 @@ void BaichuanClient::run()
     std::unique_ptr<BcLink> link;
     QByteArray aesKey;
     if (connectAndLogin(link, aesKey) && !m_abort.load()) {
-        if (startStream(*link, aesKey))
+        if (startStream(*link, aesKey)) {
             pumpMedia(*link, aesKey, /*streamMsgNum=*/20);
+            if (m_p.startEpoch <= 0 && link->isConnected()) {
+                // Stop the preview: on a shared session the connection stays.
+                const QByteArray stop =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<body><Preview version=\"1.1\">\n"
+                    "<channelId>" + QByteArray::number(m_p.channel) + "</channelId>\n<handle>" +
+                    QByteArray::number(m_p.mainStream ? 0 : 256) + "</handle>\n</Preview></body>\n";
+                link->write(frame(4, m_p.channel, m_p.mainStream ? 0 : 1, 20, 0, 0x6414,
+                                  bc::seal(m_cipher, stop, aesKey, m_p.channel)));
+                link->flush();
+            }
+        }
     }
     QMutexLocker lock(&m_mutex);
     m_finished = true;
@@ -200,7 +211,10 @@ void BaichuanClient::run()
 
 bool BaichuanClient::connectAndLogin(std::unique_ptr<BcLink> &link, QByteArray &aesKey)
 {
-    link = BcLink::open(m_p.host, m_p.port, 5000, nullptr, &m_abort);
+    // Live previews share the device's one P2P session (a UID host); recorded
+    // playback has no stop command we know, so it keeps a session of its own.
+    link = BcLink::open(m_p.host, m_p.port, 5000, nullptr, &m_abort,
+                        /*shared=*/m_p.startEpoch <= 0);
     if (!link)
         return false;
     BcLink &sock = *link;

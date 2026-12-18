@@ -351,7 +351,7 @@ private:
                                {{QStringLiteral("uid"), m_uid}, {QStringLiteral("p"), kOs}}});
         qCInfo(lcProto) << "P2P" << m_uid << "discovery from port" << m_localPort << "-"
                         << servers.size() << "Reolink P2P servers";
-        if (servers.empty())
+        if (servers.empty() && !testMode)
             qCWarning(lcProto) << "P2P" << m_uid
                                << "couldn't resolve p2p*.reolink.com; trying the LAN only";
 

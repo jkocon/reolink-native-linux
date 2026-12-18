@@ -1,6 +1,7 @@
 #include "BcLink.h"
 
 #include "protocol/BcP2p.h"
+#include "protocol/BcShared.h"
 
 #include <QRegularExpression>
 #include <QTcpSocket>
@@ -49,10 +50,12 @@ QString BcLink::uidOf(const QString &host)
 }
 
 std::unique_ptr<BcLink> BcLink::open(const QString &host, int port, int timeoutMs,
-                                     QString *error, const std::atomic<bool> *abort)
+                                     QString *error, const std::atomic<bool> *abort,
+                                     bool shared)
 {
     if (isUid(host))
-        return BcP2p::connect(uidOf(host), qMax(timeoutMs, 20000), error, abort);
+        return shared ? BcShared::open(uidOf(host), qMax(timeoutMs, 20000), error, abort)
+                      : BcP2p::connect(uidOf(host), qMax(timeoutMs, 20000), error, abort);
 
     auto link = std::make_unique<TcpLink>();
     link->sock.connectToHost(host, static_cast<quint16>(port));
