@@ -41,6 +41,7 @@ add_library(reolink_core STATIC
     src/protocol/BaichuanSettings.h src/protocol/BaichuanSettings.cpp
     src/protocol/BaichuanRecording.h src/protocol/BaichuanRecording.cpp
     src/protocol/BaichuanSession.h src/protocol/BaichuanSession.cpp
+    src/protocol/BaichuanAlarms.h src/protocol/BaichuanAlarms.cpp
     src/protocol/BcLink.h src/protocol/BcLink.cpp
     src/protocol/BcP2p.h src/protocol/BcP2p.cpp
     src/protocol/BcShared.h src/protocol/BcShared.cpp

@@ -23,6 +23,7 @@
 #include <QTcpSocket>
 
 #include "protocol/BcLink.h"
+#include "protocol/BaichuanAlarms.h"
 #include <QUrl>
 #include <QVariant>
 #include <QThread>
@@ -249,6 +250,7 @@ DeviceManager::~DeviceManager()
     // Native PTZ sessions first: each finishes its current command and drops
     // the rest, so no job outlives this object.
     m_ptzLinks.clear();
+    m_bcAlarms.clear(); // no alarm is delivered after this
     m_pending.waitForFinished();
 }
 
@@ -313,6 +315,7 @@ void DeviceManager::pollDetections()
 {
     if (!m_pushWarmed)
         warmPushCache();
+    syncBaichuanAlarms();
 
     // Recovery probes ride the poll tick: hosts that failed with a TRANSPORT
     // problem revalidate when their backoff expires, so an NVR that was off at
@@ -423,29 +426,93 @@ void DeviceManager::pollDetections()
                     applyConnectivity(hostId, transportOk, chanOnline);
                     if (!transportOk)
                         return;
-                    for (int i = 0; i < hp.channels.size(); ++i) {
-                        const int channel = hp.channels[i];
-                        const QString ckey = detKey(hostId, channel);
-                        const api::DetectionState st = states.value(channel);
-                        const api::DetectionState prev = m_lastDetection.value(ckey);
-                        const QString camera = hp.names[i];
-                        auto edge = [&](bool now, bool was, const char *type) {
-                            if (now && !was)
-                                emit detectionEvent(hostId, channel, QString::fromUtf8(type),
-                                                    camera);
-                        };
-                        edge(st.person, prev.person, "person");
-                        edge(st.vehicle, prev.vehicle, "vehicle");
-                        edge(st.pet, prev.pet, "pet");
-                        const bool aiActive = st.person || st.vehicle || st.pet;
-                        const bool prevAi = prev.person || prev.vehicle || prev.pet;
-                        if (!aiActive)
-                            edge(st.motion, prev.motion || prevAi, "motion");
-                        m_lastDetection[ckey] = st;
-                    }
+                    for (int i = 0; i < hp.channels.size(); ++i)
+                        applyDetection(hostId, hp.channels[i], hp.names[i],
+                                       states.value(hp.channels[i]));
                 },
                 Qt::QueuedConnection);
         }));
+    }
+}
+
+void DeviceManager::applyDetection(qint64 hostId, int channel, const QString &camera,
+                                   const api::DetectionState &st)
+{
+    const QString ckey = detKey(hostId, channel);
+    const api::DetectionState prev = m_lastDetection.value(ckey);
+    auto edge = [&](bool now, bool was, const char *type) {
+        if (now && !was)
+            emit detectionEvent(hostId, channel, QString::fromUtf8(type), camera);
+    };
+    edge(st.person, prev.person, "person");
+    edge(st.vehicle, prev.vehicle, "vehicle");
+    edge(st.pet, prev.pet, "pet");
+    const bool aiActive = st.person || st.vehicle || st.pet;
+    const bool prevAi = prev.person || prev.vehicle || prev.pet;
+    if (!aiActive)
+        edge(st.motion, prev.motion || prevAi, "motion");
+    m_lastDetection[ckey] = st;
+}
+
+// One alarm listener per Baichuan-transport host (a device with no HTTP, or
+// one reached by UID), started once its password is in memory and replaced
+// when the password changes. Runs on the poll tick.
+void DeviceManager::syncBaichuanAlarms()
+{
+    QHash<qint64, const Entry *> hosts;
+    for (const Entry &e : m_entries)
+        if (e.rec.transport == QLatin1String("baichuan") && e.primed
+            && !e.password.isEmpty() && e.problem != Problem::Auth && !hosts.contains(e.rec.id))
+            hosts.insert(e.rec.id, &e);
+
+    for (auto it = m_bcAlarms.begin(); it != m_bcAlarms.end();) {
+        const auto h = hosts.constFind(it.key());
+        if (h == hosts.constEnd() || h.value()->password != it.value().password)
+            it = m_bcAlarms.erase(it); // joins the listener's thread
+        else
+            ++it;
+    }
+    for (auto it = hosts.constBegin(); it != hosts.constEnd(); ++it) {
+        if (m_bcAlarms.contains(it.key()))
+            continue;
+        const Entry &e = *it.value();
+        const qint64 hostId = it.key();
+        BaichuanControl::Params p;
+        p.host = e.rec.addr;
+        p.port = e.rec.port > 0 ? e.rec.port : 9000;
+        p.username = e.rec.username;
+        p.password = e.password;
+        QPointer<DeviceManager> self(this);
+        auto listener = std::make_shared<BaichuanAlarms>(
+            p, [self, hostId](const QVector<BaichuanAlarms::Event> &events) {
+                QMetaObject::invokeMethod(
+                    self.data(),
+                    [self, hostId, events] {
+                        if (!self)
+                            return;
+                        for (const BaichuanAlarms::Event &ev : events) {
+                            // Only channels the app shows (an NVR reports all slots).
+                            QString camera;
+                            bool known = false;
+                            for (const Entry &x : self->m_entries)
+                                if (x.rec.id == hostId && x.channel == ev.channel) {
+                                    camera = x.chanName.isEmpty() ? x.rec.name : x.chanName;
+                                    known = true;
+                                    break;
+                                }
+                            if (!known)
+                                continue;
+                            api::DetectionState st;
+                            st.motion = ev.motion;
+                            st.person = ev.person;
+                            st.vehicle = ev.vehicle;
+                            st.pet = ev.pet;
+                            self->applyDetection(hostId, ev.channel, camera, st);
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+        m_bcAlarms.insert(hostId, BcAlarmSub{e.password, listener});
     }
 }
 

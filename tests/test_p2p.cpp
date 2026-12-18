@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // BcUdp samples in tests/data/bcudp are captures from neolink's test suite.
+#include "protocol/BaichuanAlarms.h"
 #include "protocol/BcCrypto.h"
 #include "protocol/BcLink.h"
 #include "protocol/BcUdp.h"
@@ -221,6 +222,29 @@ class TestP2p : public QObject
     Q_OBJECT
 
 private slots:
+    void alarmEventListParses()
+    {
+        const QByteArray xml =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<body>\n"
+            "<AlarmEventList version=\"1.1\">\n"
+            "<AlarmEvent version=\"1.1\">\n<channelId>0</channelId>\n<status>none</status>\n"
+            "<recording>0</recording>\n<timeStamp>0</timeStamp>\n</AlarmEvent>\n"
+            "<AlarmEvent version=\"1.1\">\n<channelId>3</channelId>\n<status>MD</status>\n"
+            "<AItype>people,vehicle</AItype>\n<recording>1</recording>\n"
+            "<timeStamp>1766094000</timeStamp>\n</AlarmEvent>\n"
+            "<AlarmEvent version=\"1.1\">\n<channelId>7</channelId>\n<status>MD</status>\n"
+            "<AItype>dog_cat</AItype>\n<recording>0</recording>\n<timeStamp>0</timeStamp>\n"
+            "</AlarmEvent>\n</AlarmEventList>\n</body>\n";
+        const auto ev = rl::BaichuanAlarms::parse(xml);
+        QCOMPARE(ev.size(), 3);
+        QCOMPARE(ev[0].channel, 0);
+        QVERIFY(!ev[0].motion && !ev[0].person);
+        QCOMPARE(ev[1].channel, 3);
+        QVERIFY(ev[1].motion && ev[1].person && ev[1].vehicle && !ev[1].pet);
+        QCOMPARE(ev[2].channel, 7);
+        QVERIFY(ev[2].motion && ev[2].pet && !ev[2].person);
+    }
+
     void xmlCryptMatchesCapture()
     {
         QCOMPARE(xmlCrypt(87, sample("xml_crypto_sample1.bin")),

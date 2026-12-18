@@ -279,7 +279,8 @@ private:
         // Not an answer to anyone: a push, or media of a stream already stopped.
         if (cmd == 3 || cmd == 5 || cmd == 143 || m.size() > kPushCacheMax)
             return;
-        m_pushes[cmd] = m;
+        if (cmd != 33) // alarms are news only once: never replay them
+            m_pushes[cmd] = m;
         for (VirtualLink *c : m_clients)
             if (c->loggedIn)
                 deliver(c, m);

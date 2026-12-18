@@ -498,6 +498,15 @@ private:
     QTimer m_pollTimer;
     // Keyed by "hostId:channel" so each NVR camera is tracked independently.
     QHash<QString, api::DetectionState> m_lastDetection; // for 0->1 edge detection
+    // Baichuan-transport hosts (no HTTP) get pushed alarms instead of polling.
+    struct BcAlarmSub {
+        QString password;
+        std::shared_ptr<class BaichuanAlarms> listener;
+    };
+    QHash<qint64, BcAlarmSub> m_bcAlarms;
+    void syncBaichuanAlarms();
+    void applyDetection(qint64 hostId, int channel, const QString &camera,
+                        const api::DetectionState &st);
     QHash<QString, bool> m_pollInFlight;                 // avoid overlapping polls
     QHash<int, int> m_pushEnabled;  // row -> push enable (1/0/-1) for notif gating
     QHash<qint64, int> m_hostFails; // consecutive poll transport failures per host
